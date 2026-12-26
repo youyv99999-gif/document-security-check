@@ -1,0 +1,103 @@
+# 文档安全扫描工具
+
+一个完全在本地运行的 Windows 文档安全初筛工具，支持图形界面、命令行拖拽和报告导出。适用于课程作业、办公文档提交前的自查。
+
+> 本工具基于固定规则和文档结构特征进行检测，不能替代专业杀毒软件、EDR 或人工安全审查；结果可能存在误报和漏报。
+
+## 功能
+
+- 支持 `.docx`、`.xlsx`、`.pptx`、`.pdf`，并对旧版 `.doc/.xls/.ppt` 给出转换提示。
+- 检测常见提示词注入、角色劫持、要求隐瞒用户、诱导外传密钥等文本特征。
+- 检查 Office 文档中的隐藏文字、白色字体、极小字体、隐藏行列或工作表。
+- 检查外部链接、批注、页眉页脚、嵌入对象、宏工程、ActiveX 和媒体文件。
+- 检查硬编码密码、私钥、常见 API Key、可疑编码命令和零宽字符。
+- 检查 PDF 链接、JavaScript、附件、启动动作等基础结构特征。
+- 图形界面支持拖拽文件或文件夹、后台扫描、级别筛选、关键词搜索和详情查看。
+- 报告可导出为 TXT、CSV、JSON；TXT 报告默认保存在 `reports/`。
+
+## 目录结构
+
+```text
+document-security-check/
+├─ gui_app.py              # Tkinter 图形界面入口
+├─ scanner_core.py         # 扫描、统计和报告导出核心
+├─ cli.py                  # 命令行入口
+├─ scan_document.py        # 兼容旧 BAT 的入口
+├─ 启动图形界面.bat         # Windows 图形界面启动脚本
+├─ 拖拽文档到这里扫描.bat   # 命令行拖拽入口
+├─ build_windows.ps1       # PyInstaller 打包脚本
+├─ requirements.txt
+├─ requirements-build.txt
+└─ reports/                # 本地报告目录，不提交 Git
+```
+
+## 源码运行
+
+建议使用 Python 3.13，Windows 下可使用 `py -3` 或指定 Python 路径。
+
+```powershell
+cd D:\document-security-check
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+启动图形界面：
+
+```powershell
+.\.venv\Scripts\pythonw.exe .\gui_app.py
+```
+
+也可以双击 `启动图形界面.bat`。
+
+命令行扫描：
+
+```powershell
+.\.venv\Scripts\python.exe .\scan_document.py 文件1.docx 文件2.pdf
+```
+
+也可以把一个或多个文件拖到 `拖拽文档到这里扫描.bat` 图标上。
+
+## 打包 Windows 程序
+
+安装打包依赖并执行：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+.\build_windows.ps1
+```
+
+默认使用 PyInstaller `onedir` 模式，产物位于：
+
+```text
+dist\DocumentSecurityCheck\DocumentSecurityCheck.exe
+```
+
+可将整个 `DocumentSecurityCheck` 文件夹压缩为便携版 ZIP 分发。首次分发未进行代码签名时，Windows SmartScreen 可能显示未知发布者提示。
+
+## 报告位置
+
+- 源码或便携版可写时：程序目录下的 `reports/`。
+- 安装到受保护目录或程序目录不可写时：`文档\DocumentSecurityCheck\reports/`。
+
+报告可能包含本机路径、文档元数据和命中片段，因此不要将真实扫描报告提交到公开 Git 仓库。
+
+## 测试
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+测试会在临时目录生成最小化 DOCX 样本，不依赖真实作业文档。
+
+## 公开仓库注意事项
+
+提交前请确认：
+
+- `reports/`、`.venv/`、`build/`、`dist/` 未被提交。
+- 没有提交真实作业、合同、证件、密钥或他人文档。
+- 测试样本由程序生成，不包含真实宏病毒或个人信息。
+- README 中的截图和示例数据均已脱敏。
+
+## 许可证
+
+[MIT License](LICENSE)
