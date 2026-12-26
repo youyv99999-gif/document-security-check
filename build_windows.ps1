@@ -34,7 +34,9 @@ if (-not $SkipInstall) {
     --onedir `
     --name DocumentSecurityCheck `
     --collect-all tkinterdnd2 `
+    --icon "assets\app.ico" `
     --add-data "使用说明.txt;." `
+    --add-data "assets\app.ico;assets" `
     gui_app.py
 
 Write-Host ""

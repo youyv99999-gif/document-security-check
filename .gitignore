@@ -31,3 +31,9 @@ test-files/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# 本机界面设置和临时预览
+ui-settings.json
+_ui_preview.py
+ui-preview-*.png
+*-zoom.png
