@@ -49,8 +49,14 @@ function New-IconDibBytes {
     $graphics.ScaleTransform($Size / 256.0, $Size / 256.0)
 
     $lineColor = [System.Drawing.ColorTranslator]::FromHtml($LineColor)
-    # 小尺寸略加粗，避免 16/20px 下线条发虚；大尺寸使用细线。
-    $penWidth = if ($Size -le 24) { 16.0 } else { 13.0 }
+    # 小尺寸略加粗，避免高 DPI 缩放下线条发灰；大尺寸使用细线。
+    $penWidth = if ($Size -le 16) {
+        18.0
+    } elseif ($Size -le 24) {
+        20.0
+    } else {
+        13.0
+    }
     $pen = New-Object System.Drawing.Pen($lineColor, $penWidth)
     $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round

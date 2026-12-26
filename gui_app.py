@@ -172,6 +172,7 @@ class DocumentScannerApp(BASE_WINDOW):
         self._enable_drag_drop()
         self.after(120, self._drain_queue)
         self.after(150, self._set_window_icon)
+        self.after(600, self._set_window_icon)
         self.after(2000, self._poll_system_icon_theme)
 
         if initial_paths:
@@ -422,9 +423,11 @@ class DocumentScannerApp(BASE_WINDOW):
         from ctypes import wintypes
 
         self.update_idletasks()
-        hwnd = wintypes.HWND(self.winfo_id())
+        child_hwnd = wintypes.HWND(self.winfo_id())
         user32 = ctypes.WinDLL("user32", use_last_error=True)
 
+        user32.GetAncestor.restype = wintypes.HWND
+        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
         user32.LoadImageW.restype = wintypes.HICON
         user32.LoadImageW.argtypes = [
             wintypes.HINSTANCE,
@@ -443,9 +446,18 @@ class DocumentScannerApp(BASE_WINDOW):
         ]
         user32.DestroyIcon.argtypes = [wintypes.HICON]
 
+        # Tk 在 Windows 上可能存在 wrapper 顶层窗口和内部子窗口；
+        # 标题栏图标必须设置到 GA_ROOT 最外层窗口。
+        ga_root = 2
+        root_hwnd = user32.GetAncestor(child_hwnd, ga_root) or child_hwnd
+        target_hwnds = []
+        for candidate in (root_hwnd, child_hwnd):
+            if candidate and candidate not in target_hwnds:
+                target_hwnds.append(candidate)
+
         dpi = 96
         try:
-            dpi = int(user32.GetDpiForWindow(hwnd)) or 96
+            dpi = int(user32.GetDpiForWindow(root_hwnd)) or 96
         except Exception:
             pass
 
@@ -489,12 +501,13 @@ class DocumentScannerApp(BASE_WINDOW):
                     load_from_file,
                 )
                 if handle:
-                    user32.SendMessageW(
-                        hwnd,
-                        wm_seticon,
-                        icon_type,
-                        handle,
-                    )
+                    for target_hwnd in target_hwnds:
+                        user32.SendMessageW(
+                            target_hwnd,
+                            wm_seticon,
+                            icon_type,
+                            handle,
+                        )
                     loaded_handles.append(int(handle))
         finally:
             # 替换成功后再释放上一轮由 LoadImage 加载的图标句柄。
