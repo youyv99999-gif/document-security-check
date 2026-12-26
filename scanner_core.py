@@ -19,7 +19,7 @@ from xml.etree import ElementTree as ET
 
 APP_NAME = "DocumentSecurityCheck"
 APP_DISPLAY_NAME = "文档安全扫描工具"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 SEVERITY_ORDER = {"高": 0, "中": 1, "低": 2, "信息": 3}
 SUPPORTED_EXTS = {".docx", ".xlsx", ".pptx", ".pdf", ".doc", ".xls", ".ppt"}
@@ -160,7 +160,7 @@ SECRET_RULES = [
 URL_RE = re.compile(r"https?://[^\s<>\"'）)】\]]+", re.I)
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 
-CSV_FIELDS = ["severity", "category", "file", "location", "xml_part", "rule", "snippet"]
+CSV_FIELDS = ["severity", "category", "file", "location", "page", "xml_part", "rule", "snippet"]
 
 
 def get_app_dir() -> Path:
@@ -576,11 +576,12 @@ def scan_file(path_str: str, findings):
     return path
 
 
-def scan_paths(path_args, progress=None, stop_event=None):
+def scan_paths(path_args, progress=None, stop_event=None, compute_pages=False):
     """批量扫描路径。
 
     progress(index, total, current_path, status) 仅用于进度展示。
     stop_event 被设置后，会在当前文件结束后停止后续任务。
+    compute_pages=True 时会调用本机 Word 为 DOCX 正文结果补充实际页码。
     """
     findings = []
     paths = []
@@ -604,6 +605,23 @@ def scan_paths(path_args, progress=None, stop_event=None):
         paths.append(path)
         for item in findings[before:]:
             item.setdefault("file", str(path))
+
+        if compute_pages and path.exists() and path.suffix.lower() == ".docx":
+            if progress:
+                progress(index, total, str(path), "pages")
+            try:
+                from word_pages import enrich_docx_findings
+
+                enrich_docx_findings(path, findings[before:])
+            except Exception as exc:
+                add(
+                    findings,
+                    "信息",
+                    "页码计算失败",
+                    str(path),
+                    f"可继续使用段落号和复制内容定位；Word 分页错误：{type(exc).__name__}: {exc}",
+                )
+                findings[-1]["file"] = str(path)
 
         if progress:
             progress(index + 1, total, str(path), "done")

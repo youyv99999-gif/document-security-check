@@ -24,6 +24,12 @@ from scanner_core import (
 )
 
 try:
+    from word_pages import word_com_available
+except Exception:  # 页码功能为可选增强。
+    def word_com_available() -> bool:
+        return False
+
+try:
     from tkinterdnd2 import DND_FILES, TkinterDnD
 
     DND_AVAILABLE = True
@@ -69,8 +75,12 @@ class DocumentScannerApp(BASE_WINDOW):
         self.stop_event: threading.Event | None = None
         self.worker: threading.Thread | None = None
         self.ui_queue: queue.Queue = queue.Queue()
+        self.page_var = tk.BooleanVar(value=True)
 
         self._build_ui()
+        if not word_com_available():
+            self.page_var.set(False)
+            self.page_check.configure(state=tk.DISABLED, text="未检测到 Word，页码不可用")
         self._enable_drag_drop()
         self.after(120, self._drain_queue)
 
@@ -151,7 +161,13 @@ class DocumentScannerApp(BASE_WINDOW):
         self.start_btn = ttk.Button(action_frame, text="开始扫描", command=self.start_scan)
         self.start_btn.pack(side=tk.LEFT)
         self.stop_btn = ttk.Button(action_frame, text="停止", command=self.stop_scan, state=tk.DISABLED)
-        self.stop_btn.pack(side=tk.LEFT, padx=(8, 16))
+        self.stop_btn.pack(side=tk.LEFT, padx=(8, 12))
+        self.page_check = ttk.Checkbutton(
+            action_frame,
+            text="Word 精确页码",
+            variable=self.page_var,
+        )
+        self.page_check.pack(side=tk.LEFT, padx=(0, 12))
 
         ttk.Separator(action_frame, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=(0, 12))
         self.report_btn = ttk.Button(action_frame, text="打开 TXT 报告", command=self.open_last_report, state=tk.DISABLED)
@@ -342,7 +358,13 @@ class DocumentScannerApp(BASE_WINDOW):
         self.status_bar_var.set("扫描中，界面仍可响应；可在当前文件结束后停止。")
 
         paths_snapshot = list(self.file_paths)
-        self.worker = threading.Thread(target=self._run_scan, args=(paths_snapshot,), daemon=True)
+        compute_pages = bool(self.page_var.get())
+        self.page_check.configure(state=tk.DISABLED)
+        self.worker = threading.Thread(
+            target=self._run_scan,
+            args=(paths_snapshot, compute_pages),
+            daemon=True,
+        )
         self.worker.start()
 
     def stop_scan(self):
@@ -351,7 +373,7 @@ class DocumentScannerApp(BASE_WINDOW):
         self.stop_btn.configure(state=tk.DISABLED)
         self.status_var.set("将在当前文件扫描结束后停止…")
 
-    def _run_scan(self, paths):
+    def _run_scan(self, paths, compute_pages):
         def progress(index, total, current_path, status):
             self.ui_queue.put(("progress", index, total, current_path, status))
 
@@ -360,6 +382,7 @@ class DocumentScannerApp(BASE_WINDOW):
                 paths,
                 progress=progress,
                 stop_event=self.stop_event,
+                compute_pages=compute_pages,
             )
             report_path, counts = write_txt_report(scanned_paths, findings)
             self.ui_queue.put(("done", scanned_paths, findings, report_path, counts))
@@ -372,10 +395,11 @@ class DocumentScannerApp(BASE_WINDOW):
                 message = self.ui_queue.get_nowait()
                 kind = message[0]
                 if kind == "progress":
-                    _, index, total, current_path, _status = message
+                    _, index, total, current_path, status = message
                     self.progress.configure(value=index)
                     name = Path(str(current_path)).name if current_path else ""
-                    self.status_var.set(f"({index}/{total}) {name}")
+                    action = "Word 分页计算" if status == "pages" else "扫描"
+                    self.status_var.set(f"({index}/{total}) {action}：{name}")
                 elif kind == "done":
                     _, paths, findings, report_path, counts = message
                     self._finish_scan(paths, findings, Path(report_path), counts)
@@ -404,6 +428,8 @@ class DocumentScannerApp(BASE_WINDOW):
     def _reset_running_state(self):
         self.start_btn.configure(state=tk.NORMAL)
         self.stop_btn.configure(state=tk.DISABLED)
+        if word_com_available():
+            self.page_check.configure(state=tk.NORMAL)
         for button in self.file_control_buttons:
             button.configure(state=tk.NORMAL)
 

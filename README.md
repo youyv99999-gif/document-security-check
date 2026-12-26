@@ -15,6 +15,7 @@
 - 检查 PDF 链接、JavaScript、附件、启动动作等基础结构特征。
 - 图形界面支持拖拽文件或文件夹、后台扫描、级别筛选、关键词搜索、命中内容预览和一键复制。
 - Word/Excel/PPT 结果显示正文段落、页眉页脚、批注、工作表、幻灯片等可读位置，并保留 OOXML 内部部件名。
+- 安装桌面版 Word 时，可选用 Word 实际分页结果，将 DOCX 正文位置补充为“第几页第几段”；无 Word 或分页失败时保留段落号。
 - 报告可导出为 TXT、CSV、JSON；TXT 报告默认保存在 `reports/`。
 
 ## 目录结构
@@ -23,6 +24,7 @@
 document-security-check/
 ├─ gui_app.py              # Tkinter 图形界面入口
 ├─ scanner_core.py         # 扫描、统计和报告导出核心
+├─ word_pages.py           # 调用本机 Word 计算 DOCX 实际页码
 ├─ cli.py                  # 命令行入口
 ├─ scan_document.py        # 兼容旧 BAT 的入口
 ├─ 启动图形界面.bat         # Windows 图形界面启动脚本
@@ -57,7 +59,13 @@ py -3 -m venv .venv
 .\.venv\Scripts\python.exe .\scan_document.py 文件1.docx 文件2.pdf
 ```
 
-也可以把一个或多个文件拖到 `拖拽文档到这里扫描.bat` 图标上。
+需要调用本机 Word 补充 DOCX 页码时：
+
+```powershell
+.\.venv\Scripts\python.exe .\scan_document.py --pages 文件.docx
+```
+
+也可以把一个或多个文件拖到 `拖拽文档到这里扫描.bat` 图标上；拖拽模式默认不启动 Word，以保持较快速度。
 
 ## 打包 Windows 程序
 

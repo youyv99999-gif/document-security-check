@@ -1,4 +1,4 @@
-# 构建 Windows onedir 便携版。
+﻿# 构建 Windows onedir 便携版。
 param(
     [switch]$SkipInstall
 )
