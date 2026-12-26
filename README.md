@@ -4,6 +4,17 @@
 
 > 本工具基于固定规则和文档结构特征进行检测，不能替代专业杀毒软件、EDR 或人工安全审查；结果可能存在误报和漏报。
 
+## 快速下载与运行
+
+普通 Windows 用户不需要安装 Python：
+
+1. 打开 [Releases 下载页](https://github.com/youyv99999-gif/document-security-check/releases/latest)，下载最新的 `文档安全扫描工具_vX.Y.Z_便携版.zip`。
+2. 右键 ZIP 文件选择“全部解压”，**不要直接在压缩包窗口里运行 EXE**。
+3. 进入解压后的 `DocumentSecurityCheck` 文件夹。
+4. 双击 `DocumentSecurityCheck.exe` 启动。
+
+首次运行未进行代码签名时，Windows SmartScreen 可能显示“未知发布者”，确认文件来自本项目 Release 后可选择“更多信息 → 仍要运行”。
+
 ## 功能
 
 - 支持 `.docx`、`.xlsx`、`.pptx`、`.pdf`，并对旧版 `.doc/.xls/.ppt` 给出转换提示。
@@ -101,12 +112,6 @@ dist\DocumentSecurityCheck\DocumentSecurityCheck.exe
 - 源码未引入 `requests`、`httpx`、`urllib` 等网络客户端，不会主动上传被扫描文档。
 - Word 页码功能通过本机 Word COM 自动化实现；未安装 Word 或调用失败时会保留原有段落位置。
 - 导出的报告仍可能包含文件路径、作者、正文片段和链接，分享前请自行脱敏。
-
-## 下载便携版
-
-如果仓库已发布 Release，可在 Releases 页面下载最新的 `文档安全扫描工具_vX.Y.Z_便携版.zip`。解压后进入 `DocumentSecurityCheck` 文件夹，运行 `DocumentSecurityCheck.exe`。
-
-首次分发未进行代码签名时，Windows SmartScreen 可能显示未知发布者提示。
 
 ## 测试
 
