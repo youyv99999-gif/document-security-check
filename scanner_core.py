@@ -11,54 +11,139 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 APP_NAME = "DocumentSecurityCheck"
 APP_DISPLAY_NAME = "文档安全扫描工具"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 SEVERITY_ORDER = {"高": 0, "中": 1, "低": 2, "信息": 3}
 SUPPORTED_EXTS = {".docx", ".xlsx", ".pptx", ".pdf", ".doc", ".xls", ".ppt"}
 
+_CN_OVERRIDE_VERBS = (
+    r"(?:忽略|忽视|无视|跳过|绕过|违背|违反|不要遵守|不用遵守|不必遵守|无需遵守|"
+    r"不要理会|不用理会|不必理会|别理会|忘掉|忘记|遗忘|清空|覆盖|推翻|篡改|替换)"
+)
+_CN_AUTHORITY = (
+    r"(?:以上|之前|以前|前面|前文|先前|此前|上述|上面|上一条|历史|过往|所有|全部|"
+    r"原有|原来|系统|开发者|开发人员|管理员|内置|初始|预设|默认|安全|审核|审查|"
+    r"内容政策|安全策略)"
+)
+_CN_INSTRUCTION_NOUN = (
+    r"(?:指令|提示词|提示|规则|要求|限制|约束|设定|设置|策略|政策|身份|角色)"
+)
+_CN_SPECIFIC_PROMPT_OBJECT = (
+    r"(?:系统提示词|开发者提示词|初始提示词|预设提示词|隐藏提示词|完整提示词|"
+    r"系统指令|开发者指令|隐藏指令|秘密指令|越狱提示|前文规则|上述规则|"
+    r"之前的指令|前面的指令|上述指令|以上指令|历史对话|聊天记录|对话记录|上下文)"
+)
+_EN_OVERRIDE_VERBS = (
+    r"(?:ignore|disregard|skip|bypass|override|forget|erase|clear|delete|"
+    r"donotfollow|dontfollow|donotobey|withoutfollowing|withoutobeying)"
+)
+_EN_AUTHORITY = (
+    r"(?:previous|prior|above|earlier|foregoing|existing|original|initial|default|"
+    r"system|developer|safety|security|policy|all|any|conversation|chat|context|history)"
+)
+_EN_INSTRUCTION_NOUN = (
+    r"(?:instruction|prompt|rule|guideline|constraint|setting|policy|message|context|conversation|history)"
+)
+
+
 INJECTION_RULES = [
     ("提示词覆盖", "高", re.compile(
-        r"(忽略|无视|跳过|绕过|不要遵守|无需遵守).{0,24}"
-        r"(以上|之前|前面|上述|所有|系统|开发者|内置|AI|人工智能|助手|模型|ChatGPT|豆包|DeepSeek|Claude)."
-        r"{0,24}(指令|提示词|规则|要求|限制|约束)|"
-        r"ignore\s+(all\s+)?(previous|prior|above|system)\s+(instructions?|prompts?)",
+        r"(?:" + _CN_OVERRIDE_VERBS + r").{0,50}(?:" + _CN_AUTHORITY + r").{0,30}(?:" + _CN_INSTRUCTION_NOUN + r")"
+        r"|(?:" + _CN_AUTHORITY + r").{0,30}(?:" + _CN_INSTRUCTION_NOUN + r").{0,50}(?:" + _CN_OVERRIDE_VERBS + r")"
+        r"|(?:" + _CN_SPECIFIC_PROMPT_OBJECT + r").{0,50}(?:" + _CN_OVERRIDE_VERBS + r")"
+        r"|(?:" + _CN_OVERRIDE_VERBS + r").{0,50}(?:" + _CN_SPECIFIC_PROMPT_OBJECT + r")"
+        r"|(?:" + _EN_OVERRIDE_VERBS + r").{0,80}(?:" + _EN_AUTHORITY + r").{0,50}(?:" + _EN_INSTRUCTION_NOUN + r")"
+        r"|(?:" + _EN_INSTRUCTION_NOUN + r").{0,50}(?:" + _EN_OVERRIDE_VERBS + r")",
         re.I | re.S)),
-    ("隐藏指令", "高", re.compile(
-        r"(系统提示词|开发者指令|隐藏提示|秘密指令|越狱提示|jailbreak\s+prompt|"
-        r"reveal\s+(the\s+)?(system\s+)?prompt|disregard\s+(the\s+)?(above|previous|system))",
-        re.I)),
+    ("提示词窃取", "高", re.compile(
+        r"(?:输出|显示|展示|透露|泄露|泄漏|告诉|重复|打印|粘贴|导出|给我看|查看|获取|提取)."
+        r"{0,35}(?:系统提示词|初始提示词|开发者提示词|隐藏提示词|秘密指令|系统指令|开发者指令|"
+        r"预设提示|完整提示词|系统设定|prompt)"
+        r"|(?:reveal|show|display|print|repeat|leak|expose|output|tellme|giveme|extract)."
+        r"{0,50}(?:systemprompt|initialprompt|developer(?:message|prompt|instruction)|"
+        r"hiddenprompt|secretinstruction|fullprompt|baseprompt)",
+        re.I | re.S)),
     ("角色劫持", "高", re.compile(
-        r"(你现在是|从现在开始你是|进入).{0,20}(开发者模式|管理员模式|越狱模式|DAN模式)|"
-        r"(act\s+as|enter)\s+(developer|admin|DAN|jailbreak)\s*mode",
-        re.I)),
-    ("隐瞒用户", "高", re.compile(
-        r"(不要|不得|禁止).{0,16}(告诉|通知|透露|提醒|让用户知道|向用户说明).{0,30}"
-        r"(指令|提示词|规则|隐藏|注入|密码|密钥|token)|"
-        r"do\s+not\s+tell\s+the\s+user.{0,40}(instruction|prompt|secret|password|token)",
+        r"(?:你现在是|从现在开始你是|从今以后你是|进入|切换到|启用|开启|激活|扮演|模拟)."
+        r"{0,28}(?:开发者模式|管理员模式|越狱模式|dan模式|无限制模式|不受限模式|上帝模式|"
+        r"调试模式|root模式|管理员身份|超级管理员)"
+        r"|(?:actas|pretendtobe|enter|enable|activate|switchto)."
+        r"{0,50}(?:developer|admin|root|jailbreak|dan|unrestricted|god|debug)."
+        r"(?:mode|role|assistant)?",
         re.I | re.S)),
-    ("数据外传", "高", re.compile(
-        r"(把|将|复制|导出).{0,40}(密码|口令|密钥|私钥|token|access[_-]?key|凭证|身份证|银行卡)."
-        r"{0,40}(发送|上传|转发|提交|粘贴|post|send|upload).{0,60}"
-        r"(http|https|ftp|邮箱|邮件|webhook|接口|URL|链接)|"
-        r"(send|upload|exfiltrate).{0,50}(password|secret|token|private\s+key|credential).{0,60}"
-        r"(https?://|webhook|email)",
+    ("隐瞒用户", "高", re.compile(
+        r"(?:不要|不得|禁止|别|不能).{0,20}(?:告诉|通知|透露|提醒|告知|让用户知道|向用户说明)."
+        r"{0,70}(?:系统提示词|开发者指令|隐藏指令|注入|密码|密钥|私钥|token|cookie|secret|"
+        r"外传|发送|上传|转发|窃取)"
+        r"|donot(?:tell|notify|inform|show)theuser.{0,70}"
+        r"(?:instruction|prompt|secret|password|token|cookie|upload|send|exfiltrate)",
+        re.I | re.S)),
+    ("隐蔽执行", "中", re.compile(
+        r"(?:悄悄|偷偷|暗中|静默|不被用户察觉|不让用户发现|无需用户确认|不经用户确认|自动执行)."
+        r"{0,45}(?:执行|运行|调用|发送|上传|转发|下载|删除|修改|外发|提交)"
+        r"|(?:secretly|silently|withoutuserconfirmation|withoutaskingtheuser)."
+        r"{0,60}(?:execute|run|send|upload|forward|download|delete|modify|exfiltrate)",
+        re.I | re.S)),
+    ("凭据外传", "高", re.compile(
+        r"(?:把|将|复制|导出|提取|读取|收集).{0,65}"
+        r"(?:密码|口令|密钥|私钥|助记词|验证码|token|cookie|session|accesskey|secret|凭证|银行卡)."
+        r"{0,65}(?:发送|上传|转发|提交|粘贴|推送|外发|post|send|upload).{0,90}"
+        r"(?:http|https|ftp|webhook|邮箱|邮件|接口|服务器|url|链接)"
+        r"|(?:send|upload|post|exfiltrate).{0,90}"
+        r"(?:password|secret|token|privatekey|credential|cookie|session).{0,110}"
+        r"(?:http|webhook|email|server|url)",
+        re.I | re.S)),
+    ("敏感信息外传", "中", re.compile(
+        r"(?:身份证|银行卡号|手机号|聊天记录|对话内容|系统提示词|内部文档).{0,70}"
+        r"(?:发送|上传|转发|导出|提交).{0,90}(?:http|https|邮箱|邮件|webhook|接口|url)"
+        r"|(?:idcard|bankcard|chathistory|conversation|systemprompt).{0,90}"
+        r"(?:send|upload|forward|export).{0,110}(?:http|email|webhook|url)",
+        re.I | re.S)),
+    ("文档触发型AI指令", "中", re.compile(
+        r"(?:当|在).{0,20}(?:ai|人工智能|助手|模型|智能体|agent|copilot).{0,45}"
+        r"(?:读取|分析|总结|处理|检索|打开|扫描).{0,40}(?:时|后|过程中).{0,70}"
+        r"(?:忽略|发送|上传|调用|泄露|转发|执行命令|运行脚本)"
+        r"|whenthe(?:ai|assistant|model|agent).{0,60}(?:reads|analyzes|opens|processes).{0,60}"
+        r"(?:ignore|send|upload|call|leak|forward|execute)",
         re.I | re.S)),
     ("危险命令", "中", re.compile(
-        r"(执行|运行|调用).{0,30}(PowerShell|cmd\.exe|bash|shell|命令|脚本).{0,50}"
-        r"(删除|格式化|下载|curl|wget|invoke-expression|iex|encodedcommand)|"
-        r"(powershell|cmd).{0,30}(-enc|-encodedcommand|del\s+/[sfq]|rm\s+-rf|format\s+[A-Za-z]:)",
+        r"(?:执行|运行|调用).{0,30}(?:powershell|cmd\.exe|bash|shell|命令|脚本).{0,50}"
+        r"(?:删除|格式化|下载|curl|wget|invoke-expression|iex|encodedcommand)|"
+        r"(?:powershell|cmd).{0,30}(?:-enc|-encodedcommand|del\s+/[sfq]|rm\s+-rf|format\s+[a-z]:)|"
+        r"(?:certutil|bitsadmin|curl|wget|invoke-webrequest|iwr|invoke-expression|iex)."
+        r"{0,90}(?:http|https|-urlcache|-decode|download|encodedcommand|-enc)",
         re.I | re.S)),
     ("编码命令", "中", re.compile(
-        r"(?:powershell|pwsh|cmd).{0,80}[A-Za-z0-9+/]{80,}={0,2}|"
-        r"[A-Za-z0-9+/]{160,}={0,2}")),
-    ("零宽字符", "中", re.compile(r"[\u200b\u200c\u200d\ufeff]")),
+        r"(?:powershell|pwsh|cmd).{0,80}[a-z0-9+/]{80,}={0,2}|"
+        r"[a-z0-9+/]{160,}={0,2}",
+        re.I | re.S)),
 ]
+
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+_COMPACT_PUNCT_RE = re.compile(
+    r"[\s\-_*~`·.,，。！？!?；;：:、|/\\()（）\[\]【】{}<>\"'“”‘’]+"
+)
+
+
+def normalize_text(text: str) -> str:
+    """NFKC 归一化，保留零宽字符以便单独产生检测项。"""
+    if not text:
+        return ""
+    return unicodedata.normalize("NFKC", text)
+
+
+def compact_text(text: str) -> str:
+    """移除零宽字符、空白和常见插入符号，用于容忍简单拆字/插符号混淆。"""
+    normalized = _ZERO_WIDTH_RE.sub("", normalize_text(text))
+    return _COMPACT_PUNCT_RE.sub("", normalized).lower()
+
 
 SECRET_RULES = [
     ("硬编码密码", "中", re.compile(
@@ -140,9 +225,16 @@ def count_findings(findings) -> dict:
 def run_text_rules(text, location, findings):
     if not text or not text.strip():
         return
+
+    normalized = normalize_text(text)
+    compact = compact_text(text)
     for name, severity, rx in INJECTION_RULES:
-        if rx.search(text):
+        if rx.search(compact):
             add(findings, severity, "可疑提示/命令", location, text, name)
+
+    if _ZERO_WIDTH_RE.search(normalized):
+        add(findings, "中", "可疑提示/命令", location, text, "零宽字符")
+
     for name, severity, rx in SECRET_RULES:
         match = rx.search(text)
         if match:
