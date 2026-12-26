@@ -44,7 +44,7 @@ document-security-check/
 建议使用 Python 3.13，Windows 下可使用 `py -3` 或指定 Python 路径。
 
 ```powershell
-cd D:\document-security-check
+cd document-security-check
 py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
@@ -86,7 +86,7 @@ py -3 -m venv .venv
 dist\DocumentSecurityCheck\DocumentSecurityCheck.exe
 ```
 
-可将整个 `DocumentSecurityCheck` 文件夹压缩为便携版 ZIP 分发。首次分发未进行代码签名时，Windows SmartScreen 可能显示未知发布者提示。
+可将整个 `DocumentSecurityCheck` 文件夹压缩为便携版 ZIP 分发。
 
 ## 报告位置
 
@@ -94,6 +94,19 @@ dist\DocumentSecurityCheck\DocumentSecurityCheck.exe
 - 安装到受保护目录或程序目录不可写时：`文档\DocumentSecurityCheck\reports/`。
 
 报告可能包含本机路径、文档元数据和命中片段，因此不要将真实扫描报告提交到公开 Git 仓库。
+
+## 隐私与网络行为
+
+- 文档解析、规则匹配和报告生成都在本机完成。
+- 源码未引入 `requests`、`httpx`、`urllib` 等网络客户端，不会主动上传被扫描文档。
+- Word 页码功能通过本机 Word COM 自动化实现；未安装 Word 或调用失败时会保留原有段落位置。
+- 导出的报告仍可能包含文件路径、作者、正文片段和链接，分享前请自行脱敏。
+
+## 下载便携版
+
+如果仓库已发布 Release，可在 Releases 页面下载最新的 `文档安全扫描工具_vX.Y.Z_便携版.zip`。解压后进入 `DocumentSecurityCheck` 文件夹，运行 `DocumentSecurityCheck.exe`。
+
+首次分发未进行代码签名时，Windows SmartScreen 可能显示未知发布者提示。
 
 ## 测试
 
