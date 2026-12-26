@@ -1,7 +1,8 @@
 # 生成文档安全扫描工具的多尺寸 Windows 图标。
 # 极简线性风格：透明底、文档轮廓和对勾；使用 Windows 自带 GDI+。
 param(
-    [string]$OutputPath = (Join-Path $PSScriptRoot "app.ico")
+    [string]$OutputPath = (Join-Path $PSScriptRoot "app.ico"),
+    [string]$LineColor = "#111827"
 )
 
 $ErrorActionPreference = "Stop"
@@ -46,7 +47,7 @@ function New-IconPngBytes {
     $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $graphics.ScaleTransform($Size / 256.0, $Size / 256.0)
 
-    $lineColor = [System.Drawing.ColorTranslator]::FromHtml("#2563EB")
+    $lineColor = [System.Drawing.ColorTranslator]::FromHtml($LineColor)
     # 小尺寸略加粗，避免 16/20px 下线条发虚；大尺寸使用细线。
     $penWidth = if ($Size -le 24) { 16.0 } else { 13.0 }
     $pen = New-Object System.Drawing.Pen($lineColor, $penWidth)

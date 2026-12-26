@@ -23,6 +23,7 @@ from scanner_core import (
     write_txt_report,
     format_text_report,
 )
+from system_theme import taskbar_icon_filename, taskbar_is_dark
 
 try:
     from word_pages import word_com_available
@@ -145,6 +146,7 @@ class DocumentScannerApp(BASE_WINDOW):
         self.geometry("1200x780")
         self.minsize(980, 640)
         self.theme_name = load_theme_preference()
+        self.taskbar_dark = taskbar_is_dark()
 
         self.file_paths: list[str] = []
         self.findings: list[dict] = []
@@ -165,6 +167,7 @@ class DocumentScannerApp(BASE_WINDOW):
             self.page_check.configure(state=tk.DISABLED, text="未检测到 Word，页码不可用")
         self._enable_drag_drop()
         self.after(120, self._drain_queue)
+        self.after(2000, self._poll_system_icon_theme)
 
         if initial_paths:
             self.add_paths(initial_paths)
@@ -392,11 +395,22 @@ class DocumentScannerApp(BASE_WINDOW):
 
     def _set_window_icon(self):
         try:
-            icon_path = resource_path(Path("assets") / "app.ico")
+            icon_path = resource_path(taskbar_icon_filename(self.taskbar_dark))
             if icon_path.exists():
+                self.iconbitmap(str(icon_path))
                 self.iconbitmap(default=str(icon_path))
         except Exception:
             pass
+
+    def _poll_system_icon_theme(self):
+        try:
+            current_dark = taskbar_is_dark()
+            if current_dark != self.taskbar_dark:
+                self.taskbar_dark = current_dark
+                self._set_window_icon()
+        except Exception:
+            pass
+        self.after(2000, self._poll_system_icon_theme)
 
     def toggle_theme(self):
         self.theme_name = "dark" if self.theme_name == "light" else "light"

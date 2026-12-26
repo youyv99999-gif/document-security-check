@@ -37,6 +37,7 @@ if (-not $SkipInstall) {
     --icon "assets\app.ico" `
     --add-data "使用说明.txt;." `
     --add-data "assets\app.ico;assets" `
+    --add-data "assets\icon-on-dark.ico;assets" `
     gui_app.py
 
 Write-Host ""
