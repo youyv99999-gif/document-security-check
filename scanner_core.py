@@ -19,7 +19,7 @@ from xml.etree import ElementTree as ET
 
 APP_NAME = "DocumentSecurityCheck"
 APP_DISPLAY_NAME = "文档安全扫描工具"
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 SEVERITY_ORDER = {"高": 0, "中": 1, "低": 2, "信息": 3}
 SUPPORTED_EXTS = {".docx", ".xlsx", ".pptx", ".pdf", ".doc", ".xls", ".ppt"}
@@ -603,16 +603,18 @@ def scan_paths(path_args, progress=None, stop_event=None, compute_pages=False):
             add(findings, "高", "扫描异常", str(path), f"{type(exc).__name__}: {exc}")
 
         paths.append(path)
-        for item in findings[before:]:
+        file_findings = findings[before:]
+        for item in file_findings:
             item.setdefault("file", str(path))
 
         if compute_pages and path.exists() and path.suffix.lower() == ".docx":
-            if progress:
-                progress(index, total, str(path), "pages")
             try:
-                from word_pages import enrich_docx_findings
+                from word_pages import build_page_targets, enrich_docx_findings
 
-                enrich_docx_findings(path, findings[before:])
+                if build_page_targets(file_findings):
+                    if progress:
+                        progress(index, total, str(path), "pages")
+                    enrich_docx_findings(path, file_findings)
             except Exception as exc:
                 add(
                     findings,
