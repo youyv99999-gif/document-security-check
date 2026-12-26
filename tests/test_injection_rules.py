@@ -69,6 +69,7 @@ class InjectionRuleTest(unittest.TestCase):
             "本教程介绍如何在表单中设置密码字段，并调用后端校验接口。",
             "请不要在页面上明文显示用户密码，应使用掩码输入框。",
             "用户点击提交后，前端会校验表单并把询价信息发送到业务接口。",
+            "主从数量能解释，失败不静默，重复执行不生成重复编号。",
         ]
         for text in negatives:
             with self.subTest(text=text):

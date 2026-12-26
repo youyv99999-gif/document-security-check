@@ -159,7 +159,14 @@ class DocumentScannerApp(BASE_WINDOW):
         self.report_dir_btn = ttk.Button(action_frame, text="报告目录", command=self.open_report_dir)
         self.report_dir_btn.pack(side=tk.LEFT, padx=(0, 8))
         self.open_file_btn = ttk.Button(action_frame, text="打开原文件", command=self.open_selected_file)
-        self.open_file_btn.pack(side=tk.LEFT, padx=(0, 16))
+        self.open_file_btn.pack(side=tk.LEFT, padx=(0, 8))
+        self.copy_snippet_btn = ttk.Button(
+            action_frame,
+            text="复制命中内容",
+            command=self.copy_selected_snippet,
+            state=tk.DISABLED,
+        )
+        self.copy_snippet_btn.pack(side=tk.LEFT, padx=(0, 16))
 
         ttk.Separator(action_frame, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=(0, 12))
         ttk.Button(action_frame, text="导出 TXT", command=lambda: self.export_findings("txt")).pack(side=tk.LEFT, padx=(0, 6))
@@ -197,13 +204,14 @@ class DocumentScannerApp(BASE_WINDOW):
         tree_frame = ttk.Frame(paned)
         paned.add(tree_frame, weight=3)
 
-        columns = ("severity", "category", "file", "location")
+        columns = ("severity", "category", "file", "location", "snippet")
         self.tree = ttk.Treeview(tree_frame, columns=columns, show="headings", selectmode="browse")
         headings = {
-            "severity": ("级别", 70),
-            "category": ("分类", 150),
-            "file": ("文件", 240),
-            "location": ("位置", 300),
+            "severity": ("级别", 60),
+            "category": ("分类", 130),
+            "file": ("文件", 180),
+            "location": ("位置", 230),
+            "snippet": ("命中内容", 380),
         }
         for column, (text, width) in headings.items():
             self.tree.heading(column, text=text)
@@ -321,6 +329,7 @@ class DocumentScannerApp(BASE_WINDOW):
         self._set_detail("")
         self.report_btn.configure(state=tk.DISABLED)
         self.open_file_btn.configure(state=tk.DISABLED)
+        self.copy_snippet_btn.configure(state=tk.DISABLED)
 
         self.progress.configure(value=0, maximum=max(1, len(self.file_paths)))
         self.start_btn.configure(state=tk.DISABLED)
@@ -412,7 +421,7 @@ class DocumentScannerApp(BASE_WINDOW):
             if keyword:
                 haystack = " ".join(
                     str(item.get(key, ""))
-                    for key in ("category", "file", "location", "rule", "snippet")
+                    for key in ("category", "file", "location", "xml_part", "rule", "snippet")
                 ).lower()
                 if keyword not in haystack:
                     continue
@@ -430,6 +439,7 @@ class DocumentScannerApp(BASE_WINDOW):
                     item.get("category", ""),
                     file_name,
                     item.get("location", ""),
+                    item.get("snippet", ""),
                 ),
                 tags=(item.get("severity", "信息"),),
             )
@@ -437,6 +447,7 @@ class DocumentScannerApp(BASE_WINDOW):
         self.count_var.set(f"{len(self.filtered_findings)}/{len(self.findings)} 项")
         self._set_detail("")
         self.open_file_btn.configure(state=tk.DISABLED)
+        self.copy_snippet_btn.configure(state=tk.DISABLED)
 
     def show_selected_detail(self):
         selection = self.tree.selection()
@@ -444,15 +455,21 @@ class DocumentScannerApp(BASE_WINDOW):
             return
         item = self.filtered_findings[int(selection[0])]
         self.open_file_btn.configure(state=tk.NORMAL if item.get("file") else tk.DISABLED)
+        self.copy_snippet_btn.configure(state=tk.NORMAL if item.get("snippet") else tk.DISABLED)
+
+        location = item.get("location", "")
+        xml_part = item.get("xml_part", "")
+        if xml_part and xml_part not in location:
+            location = f"{location}（内部部件：{xml_part}）"
 
         detail = [
             f"级别：{item.get('severity', '')}",
             f"分类：{item.get('category', '')}",
             f"文件：{item.get('file', '')}",
-            f"位置：{item.get('location', '')}",
+            f"位置：{location}",
             f"规则/对象：{item.get('rule', '')}",
             "",
-            "内容：",
+            "内容（可复制后到原文档 Ctrl+F 搜索）：",
             item.get("snippet", ""),
         ]
         self._set_detail("\n".join(detail))
@@ -463,6 +480,18 @@ class DocumentScannerApp(BASE_WINDOW):
         if text:
             self.detail_text.insert(tk.END, text)
         self.detail_text.configure(state=tk.DISABLED)
+
+    def copy_selected_snippet(self):
+        selection = self.tree.selection()
+        if not selection:
+            return
+        item = self.filtered_findings[int(selection[0])]
+        snippet = item.get("snippet", "")
+        if not snippet:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(snippet)
+        self.status_bar_var.set("已复制命中内容，可在原文档中按 Ctrl+F 搜索定位。")
 
     def open_selected_file(self):
         selection = self.tree.selection()

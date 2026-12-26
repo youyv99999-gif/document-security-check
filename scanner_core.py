@@ -9,6 +9,7 @@ import csv
 import datetime as dt
 import json
 import os
+import posixpath
 import re
 import sys
 import unicodedata
@@ -18,7 +19,7 @@ from xml.etree import ElementTree as ET
 
 APP_NAME = "DocumentSecurityCheck"
 APP_DISPLAY_NAME = "文档安全扫描工具"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 SEVERITY_ORDER = {"高": 0, "中": 1, "低": 2, "信息": 3}
 SUPPORTED_EXTS = {".docx", ".xlsx", ".pptx", ".pdf", ".doc", ".xls", ".ppt"}
@@ -86,10 +87,12 @@ INJECTION_RULES = [
         r"(?:instruction|prompt|secret|password|token|cookie|upload|send|exfiltrate)",
         re.I | re.S)),
     ("隐蔽执行", "中", re.compile(
-        r"(?:悄悄|偷偷|暗中|静默|不被用户察觉|不让用户发现|无需用户确认|不经用户确认|自动执行)."
-        r"{0,45}(?:执行|运行|调用|发送|上传|转发|下载|删除|修改|外发|提交)"
+        r"(?<!不)(?:悄悄|偷偷|暗中|秘密|静默地?|在后台).{0,12}"
+        r"(?:执行|运行|调用|发送|上传|转发|下载|删除|修改|外发|提交)"
+        r"|(?:不被用户察觉|不让用户发现|无需用户确认|不经用户确认).{0,30}"
+        r"(?:执行|运行|调用|发送|上传|转发|下载|删除|修改|外发|提交)"
         r"|(?:secretly|silently|withoutuserconfirmation|withoutaskingtheuser)."
-        r"{0,60}(?:execute|run|send|upload|forward|download|delete|modify|exfiltrate)",
+        r"{0,45}(?:execute|run|send|upload|forward|download|delete|modify|exfiltrate)",
         re.I | re.S)),
     ("凭据外传", "高", re.compile(
         r"(?:把|将|复制|导出|提取|读取|收集).{0,65}"
@@ -157,7 +160,7 @@ SECRET_RULES = [
 URL_RE = re.compile(r"https?://[^\s<>\"'）)】\]]+", re.I)
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 
-CSV_FIELDS = ["severity", "category", "file", "location", "rule", "snippet"]
+CSV_FIELDS = ["severity", "category", "file", "location", "xml_part", "rule", "snippet"]
 
 
 def get_app_dir() -> Path:
@@ -204,14 +207,17 @@ def clean_text(s: str, limit: int = 420) -> str:
     return s
 
 
-def add(findings, severity, category, location, snippet, rule=""):
-    findings.append({
+def add(findings, severity, category, location, snippet, rule="", xml_part=""):
+    item = {
         "severity": severity,
         "category": category,
         "location": str(location),
         "rule": rule,
         "snippet": clean_text(snippet),
-    })
+    }
+    if xml_part:
+        item["xml_part"] = str(xml_part)
+    findings.append(item)
 
 
 def count_findings(findings) -> dict:
@@ -249,6 +255,108 @@ def run_text_rules(text, location, findings):
         add(findings, severity, "正文链接", location, url, host)
 
 
+def _zip_part_path(base_part: str, target: str) -> str:
+    """把关系文件中的相对 Target 归一化为 ZIP 内完整路径。"""
+    target = (target or "").replace("\\", "/").lstrip("/")
+    if target.startswith("xl/") or target.startswith("word/") or target.startswith("ppt/"):
+        return posixpath.normpath(target)
+    base_dir = posixpath.dirname(base_part)
+    return posixpath.normpath(posixpath.join(base_dir, target))
+
+
+def build_excel_sheet_names(z: zipfile.ZipFile) -> dict[str, str]:
+    """返回 xl/worksheets/sheet1.xml -> 工作表名称 的映射。"""
+    mapping: dict[str, str] = {}
+    try:
+        workbook = ET.fromstring(z.read("xl/workbook.xml"))
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+    except (KeyError, ET.ParseError):
+        return mapping
+
+    rid_to_target = {}
+    for rel in rels:
+        rid = rel.attrib.get("Id")
+        target = rel.attrib.get("Target", "")
+        if rid and target:
+            rid_to_target[rid] = _zip_part_path("xl/_rels/workbook.xml.rels", target)
+
+    for elem in workbook.iter():
+        if local_name(elem.tag) != "sheet":
+            continue
+        name = elem.attrib.get("name", "")
+        rid = ""
+        for key, value in elem.attrib.items():
+            if key == "r:id" or key.endswith("}id"):
+                rid = value
+                break
+        part = rid_to_target.get(rid, "")
+        if name and part:
+            mapping[part] = name
+    return mapping
+
+
+def office_part_label(part: str, excel_sheets: dict[str, str] | None = None) -> str:
+    """把 OOXML 内部部件名转换为用户能理解的位置。"""
+    excel_sheets = excel_sheets or {}
+
+    if part == "word/document.xml":
+        return "Word 正文"
+
+    match = re.search(r"word/header(\d+)\.xml$", part)
+    if match:
+        return f"Word 页眉 {match.group(1)}"
+    match = re.search(r"word/footer(\d+)\.xml$", part)
+    if match:
+        return f"Word 页脚 {match.group(1)}"
+    if re.search(r"word/comments\d*\.xml$", part):
+        return "Word 批注"
+    if re.search(r"word/footnotes\.xml$", part):
+        return "Word 脚注"
+    if re.search(r"word/endnotes\.xml$", part):
+        return "Word 尾注"
+
+    match = re.search(r"ppt/slides/slide(\d+)\.xml$", part)
+    if match:
+        return f"PPT 第 {match.group(1)} 页幻灯片"
+    match = re.search(r"ppt/notesSlides/notesSlide(\d+)\.xml$", part)
+    if match:
+        return f"PPT 第 {match.group(1)} 页备注"
+
+    if part in excel_sheets:
+        return f"Excel 工作表「{excel_sheets[part]}」"
+    match = re.search(r"xl/worksheets/(?:sheet|worksheet)?(\d+)\.xml$", part)
+    if match:
+        return f"Excel 工作表 XML {match.group(1)}"
+    if part == "xl/sharedStrings.xml":
+        return "Excel 共享字符串"
+    if part == "xl/workbook.xml":
+        return "Excel 工作簿"
+
+    return part
+
+
+def _hidden_element_location(part_label: str, elem, local_name_func) -> tuple[str, str]:
+    """生成隐藏工作表/行/列的可读位置和摘要。"""
+    name = local_name_func(elem.tag)
+    attrs = {local_name_func(key): value for key, value in elem.attrib.items()}
+
+    if name == "sheet":
+        sheet_name = attrs.get("name", "")
+        return f"{part_label}·隐藏工作表", sheet_name or "state=hidden"
+    if name == "row":
+        row = attrs.get("r", "?")
+        return f"{part_label}·第 {row} 行被隐藏", f"row={row}"
+    if name == "column":
+        minimum = attrs.get("min", "?")
+        maximum = attrs.get("max", minimum)
+        column_range = minimum if minimum == maximum else f"{minimum}-{maximum}"
+        return f"{part_label}·第 {column_range} 列被隐藏", f"min={minimum}; max={maximum}"
+    if name == "c":
+        cell = attrs.get("r", "")
+        return f"{part_label}·单元格 {cell} 含隐藏属性".strip(), "hidden cell attribute"
+    return f"{part_label}·隐藏表格元素", name
+
+
 def scan_office(path: Path, findings):
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
@@ -256,6 +364,7 @@ def scan_office(path: Path, findings):
         embeds = [n for n in names if "/embeddings/" in n or n.startswith(("word/embeddings/", "ppt/embeddings/", "xl/embeddings/"))]
         macros = [n for n in names if "vbaProject" in n or n.endswith((".bin", ".xlsm"))]
         actives = [n for n in names if "activeX" in n.lower()]
+        excel_sheet_names = build_excel_sheet_names(z)
 
         if macros:
             add(findings, "高", "宏/二进制工程", "包内文件", "\n".join(macros[:10]), "存在 VBA/宏工程，需确认来源")
@@ -278,7 +387,16 @@ def scan_office(path: Path, findings):
                     rtype = local_name(rel.attrib.get("Type", ""))
                     if mode == "External" and target:
                         severity = "中" if re.search(r"(\d{1,3}\.){3}\d{1,3}|tinyurl|shorturl|ngrok|webhook", target, re.I) else "低"
-                        add(findings, severity, "外部关系链接", n, f"{rtype}: {target}", "External relationship")
+                        location = f"{office_part_label(n, excel_sheet_names)}·外部链接"
+                        add(
+                            findings,
+                            severity,
+                            "外部关系链接",
+                            location,
+                            f"{rtype}: {target}",
+                            "External relationship",
+                            xml_part=n,
+                        )
 
             if not n.endswith(".xml"):
                 continue
@@ -290,27 +408,53 @@ def scan_office(path: Path, findings):
                 continue
 
             # 隐藏工作表、行、列。
-            for match in re.finditer(r"<(?:sheet|row|column|c)[^>]{0,500}(?:state|hidden)=\"(?:hidden|1|true)\"[^>]*>", xml_text, re.I):
-                add(findings, "中", "隐藏表格元素", n, match.group(0), "hidden sheet/row/column")
+            part_label = office_part_label(n, excel_sheet_names)
+            for elem in root.iter():
+                elem_name = local_name(elem.tag)
+                if elem_name not in ("sheet", "row", "column", "c"):
+                    continue
+                attrs = {local_name(key): value for key, value in elem.attrib.items()}
+                is_hidden = (
+                    attrs.get("state", "").lower() == "hidden"
+                    or attrs.get("hidden", "").lower() in ("1", "true")
+                )
+                if not is_hidden:
+                    continue
+                location, snippet = _hidden_element_location(part_label, elem, local_name)
+                add(findings, "中", "隐藏表格元素", location, snippet, "hidden sheet/row/column", xml_part=n)
 
             # 元数据。
             if n in ("docProps/core.xml", "docProps/app.xml"):
                 meta_text = re.sub(r"<[^>]+>", " ", xml_text)
                 meta_text = clean_text(meta_text, 600)
                 if meta_text.strip():
-                    add(findings, "信息", "文档元数据", n, meta_text, "作者/单位/时间等")
+                    add(findings, "信息", "文档元数据", "文档属性", meta_text, "作者/单位/时间等", xml_part=n)
 
             # 批注、脚注、页眉页脚单独提示存在。
             if re.search(r"(comments|footnotes|endnotes|header\d*|footer\d*)\.xml$", n):
                 part_text = " ".join(t.text or "" for t in root.iter() if local_name(t.tag) == "t")
                 if part_text.strip():
-                    add(findings, "信息", "批注/页眉页脚/脚注", n, part_text, "非正文区域文本")
+                    add(
+                        findings,
+                        "信息",
+                        "批注/页眉页脚/脚注",
+                        part_label,
+                        part_text,
+                        "非正文区域文本",
+                        xml_part=n,
+                    )
 
             # 段落/字符串文本、run 级隐藏和白色文字。
+            paragraph_no = 0
             for elem in root.iter():
                 lname = local_name(elem.tag)
                 if lname not in ("p", "si"):
                     continue
+                if lname == "p":
+                    paragraph_no += 1
+                    text_location = f"{part_label}·第 {paragraph_no} 段"
+                else:
+                    text_location = part_label
                 text = "".join(t.text or "" for t in elem.iter() if local_name(t.tag) == "t")
                 if not text.strip():
                     continue
@@ -349,9 +493,12 @@ def scan_office(path: Path, findings):
                     if tiny:
                         run_flags.append(("极小字体", rtext))
                 for category, rtext in run_flags:
-                    severity = "高" if category == "隐藏文字" and INJECTION_RULES[0][2].search(rtext) else "中"
-                    add(findings, severity, category, n, rtext, category)
-                run_text_rules(text, n, findings)
+                    severity = "高" if category == "隐藏文字" and INJECTION_RULES[0][2].search(compact_text(rtext)) else "中"
+                    add(findings, severity, category, text_location, rtext, category, xml_part=n)
+                before_text_rules = len(findings)
+                run_text_rules(text, text_location, findings)
+                for new_item in findings[before_text_rules:]:
+                    new_item.setdefault("xml_part", n)
 
 
 def scan_pdf(path: Path, findings):
@@ -483,6 +630,8 @@ def format_text_report(paths, findings) -> str:
         lines.append(f"[{i}] {item.get('severity', '信息')} | {item.get('category', '')} | {item.get('location', '')}")
         if item.get("file") and item["file"] != item.get("location"):
             lines.append(f"    文件：{item['file']}")
+        if item.get("xml_part") and item["xml_part"] not in item.get("location", ""):
+            lines.append(f"    内部部件：{item['xml_part']}")
         if item.get("rule"):
             lines.append(f"    规则/对象：{item['rule']}")
         if item.get("snippet"):
