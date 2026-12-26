@@ -21,18 +21,6 @@ function New-RoundedRectanglePath {
     return $path
 }
 
-function New-ShieldPath {
-    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $path.StartFigure()
-    $path.AddLine(70, 58, 186, 58)
-    $path.AddLine(186, 58, 186, 112)
-    $path.AddBezier(186, 148, 164, 178, 128, 202, 128, 202)
-    $path.AddBezier(128, 202, 92, 178, 70, 148, 70, 112)
-    $path.AddLine(70, 112, 70, 58)
-    $path.CloseFigure()
-    return $path
-}
-
 function New-IconPngBytes {
     param([int]$Size)
 
@@ -44,33 +32,60 @@ function New-IconPngBytes {
     $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $graphics.ScaleTransform($Size / 256.0, $Size / 256.0)
 
-    $accentBrush = New-Object System.Drawing.SolidBrush([System.Drawing.ColorTranslator]::FromHtml("#2563EB"))
+    $accent = [System.Drawing.ColorTranslator]::FromHtml("#2563EB")
+    $foldColor = [System.Drawing.ColorTranslator]::FromHtml("#D8E4F8")
+    $accentBrush = New-Object System.Drawing.SolidBrush($accent)
     $whiteBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $foldBrush = New-Object System.Drawing.SolidBrush($foldColor)
+
+    # 蓝色圆角底。
     $backgroundPath = New-RoundedRectanglePath -X 8 -Y 8 -Width 240 -Height 240 -Radius 52
     $graphics.FillPath($accentBrush, $backgroundPath)
 
-    $shieldPath = New-ShieldPath
-    $graphics.FillPath($whiteBrush, $shieldPath)
+    # 白色文档主体和折角。
+    $documentPath = New-RoundedRectanglePath -X 62 -Y 42 -Width 120 -Height 168 -Radius 14
+    $graphics.FillPath($whiteBrush, $documentPath)
+    $foldPoints = [System.Drawing.PointF[]]@(
+        (New-Object System.Drawing.PointF(154, 42)),
+        (New-Object System.Drawing.PointF(182, 70)),
+        (New-Object System.Drawing.PointF(154, 70))
+    )
+    $graphics.FillPolygon($foldBrush, $foldPoints)
 
-    $checkPen = New-Object System.Drawing.Pen([System.Drawing.ColorTranslator]::FromHtml("#2563EB"), 18)
+    # 文档上的完成对勾。
+    $checkPen = New-Object System.Drawing.Pen($accent, 17)
     $checkPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $checkPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
     $checkPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
-    $points = [System.Drawing.PointF[]]@(
-        (New-Object System.Drawing.PointF(96, 129)),
-        (New-Object System.Drawing.PointF(116, 150)),
-        (New-Object System.Drawing.PointF(164, 104))
+    $checkPoints = [System.Drawing.PointF[]]@(
+        (New-Object System.Drawing.PointF(91, 128)),
+        (New-Object System.Drawing.PointF(112, 149)),
+        (New-Object System.Drawing.PointF(153, 106))
     )
-    $graphics.DrawLines($checkPen, $points)
+    $graphics.DrawLines($checkPen, $checkPoints)
+
+    # 较大尺寸再显示扫描放大镜徽标；16/24 像素下保留文档和对勾更清晰。
+    if ($Size -ge 40) {
+        $graphics.FillEllipse($whiteBrush, 140, 140, 72, 72)
+        $graphics.FillEllipse($accentBrush, 147, 147, 58, 58)
+
+        $lensPen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 7)
+        $lensPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+        $lensPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+        $graphics.DrawEllipse($lensPen, 163, 163, 26, 26)
+        $graphics.DrawLine($lensPen, 184, 184, 195, 195)
+        $lensPen.Dispose()
+    }
 
     $stream = New-Object System.IO.MemoryStream
     $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
     $bytes = $stream.ToArray()
 
     $checkPen.Dispose()
+    $foldBrush.Dispose()
     $whiteBrush.Dispose()
     $accentBrush.Dispose()
-    $shieldPath.Dispose()
+    $documentPath.Dispose()
     $backgroundPath.Dispose()
     $graphics.Dispose()
     $bitmap.Dispose()

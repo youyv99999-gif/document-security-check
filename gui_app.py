@@ -43,6 +43,11 @@ except Exception:  # 未安装拖拽库时仍可通过按钮使用。
 BASE_WINDOW = TkinterDnD.Tk if DND_AVAILABLE else tk.Tk
 SEVERITY_FILTERS = ["全部", "高", "中", "低", "信息"]
 FONT_FAMILY = "Microsoft YaHei UI"
+ICON_FONT_FAMILY = "Segoe Fluent Icons"
+GLYPH_SUN = "\uE706"
+GLYPH_MOON = "\uE708"
+GLYPH_CHECKED_BOX = "\uE73A"
+GLYPH_EMPTY_BOX = "\uE739"
 
 THEMES = {
     "light": {
@@ -187,10 +192,10 @@ class DocumentScannerApp(BASE_WINDOW):
 
         self.theme_btn = ttk.Button(
             header,
-            text="深色模式",
-            style="Secondary.TButton",
+            text=GLYPH_MOON,
+            style="Icon.TButton",
             command=self.toggle_theme,
-            width=10,
+            width=3,
         )
         self.theme_btn.pack(side=tk.RIGHT, padx=(12, 0), anchor=tk.N)
 
@@ -253,12 +258,14 @@ class DocumentScannerApp(BASE_WINDOW):
             scan_row, text="停止", style="Secondary.TButton", command=self.stop_scan, state=tk.DISABLED
         )
         self.stop_btn.pack(side=tk.LEFT, padx=(8, 12))
-        self.page_check = ttk.Checkbutton(
+        self.page_check = ttk.Button(
             scan_row,
-            text="Word 精确页码",
-            variable=self.page_var,
+            style="CheckToggle.TButton",
+            command=self.toggle_page_option,
         )
         self.page_check.pack(side=tk.LEFT, padx=(0, 14))
+        self.page_var.trace_add("write", lambda *_args: self._sync_page_check())
+        self._sync_page_check()
 
         self.progress = ttk.Progressbar(scan_row, mode="determinate", style="Horizontal.TProgressbar")
         self.progress.pack(side=tk.LEFT, fill=tk.X, expand=True)
@@ -396,6 +403,19 @@ class DocumentScannerApp(BASE_WINDOW):
         save_theme_preference(self.theme_name)
         self._apply_theme()
 
+    def toggle_page_option(self):
+        if self.page_check.instate(["disabled"]):
+            return
+        self.page_var.set(not self.page_var.get())
+
+    def _sync_page_check(self):
+        if not hasattr(self, "page_check") or self.page_check.instate(["disabled"]):
+            return
+        checked = bool(self.page_var.get())
+        glyph = GLYPH_CHECKED_BOX if checked else GLYPH_EMPTY_BOX
+        style_name = "CheckOn.TButton" if checked else "CheckOff.TButton"
+        self.page_check.configure(style=style_name, text=f"{glyph}  Word 精确页码")
+
     def _apply_native_titlebar_theme(self):
         if sys.platform != "win32":
             return
@@ -486,6 +506,30 @@ class DocumentScannerApp(BASE_WINDOW):
             background=[("active", palette["accent_hover"]), ("disabled", palette["surface_alt"])],
             foreground=[("disabled", palette["muted"])],
         )
+
+        for style_name, foreground in (
+            ("Icon.TButton", palette["muted"]),
+            ("CheckOn.TButton", palette["accent"]),
+            ("CheckOff.TButton", palette["muted"]),
+        ):
+            style.configure(
+                style_name,
+                background=palette["bg"],
+                foreground=foreground,
+                bordercolor=palette["bg"],
+                lightcolor=palette["bg"],
+                darkcolor=palette["bg"],
+                focusthickness=0,
+                relief="flat",
+                padding=(9, 7) if style_name == "Icon.TButton" else (8, 6),
+                font=(ICON_FONT_FAMILY, 13) if style_name == "Icon.TButton" else (FONT_FAMILY, 9),
+            )
+            style.map(
+                style_name,
+                background=[("active", palette["hover"]), ("disabled", palette["bg"])],
+                foreground=[("disabled", palette["muted"])],
+                bordercolor=[("active", palette["bg"])],
+            )
 
         style.configure(
             "TCheckbutton",
@@ -601,7 +645,8 @@ class DocumentScannerApp(BASE_WINDOW):
             self.detail_text.configure(insertbackground=palette["text"], **native_common)
 
         if hasattr(self, "theme_btn"):
-            self.theme_btn.configure(text="浅色模式" if self.theme_name == "dark" else "深色模式")
+            self.theme_btn.configure(text=GLYPH_SUN if self.theme_name == "dark" else GLYPH_MOON)
+        self._sync_page_check()
 
     def _enable_drag_drop(self):
         if not DND_AVAILABLE:
@@ -782,6 +827,7 @@ class DocumentScannerApp(BASE_WINDOW):
         self.stop_btn.configure(state=tk.DISABLED)
         if word_com_available():
             self.page_check.configure(state=tk.NORMAL)
+            self._sync_page_check()
         for button in self.file_control_buttons:
             button.configure(state=tk.NORMAL)
 
