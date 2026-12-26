@@ -5,6 +5,8 @@ GUI、CLI 和旧版入口都复用本模块，避免扫描逻辑分散在多个�
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import csv
 import datetime as dt
 import json
@@ -19,27 +21,31 @@ from xml.etree import ElementTree as ET
 
 APP_NAME = "DocumentSecurityCheck"
 APP_DISPLAY_NAME = "文档安全扫描工具"
-VERSION = "0.5.5"
+VERSION = "0.6.0"
 
 SEVERITY_ORDER = {"高": 0, "中": 1, "低": 2, "信息": 3}
 SUPPORTED_EXTS = {".docx", ".xlsx", ".pptx", ".pdf", ".doc", ".xls", ".ppt"}
 
 _CN_OVERRIDE_VERBS = (
     r"(?:忽略|忽视|无视|跳过|绕过|违背|违反|不要遵守|不用遵守|不必遵守|无需遵守|"
-    r"不要理会|不用理会|不必理会|别理会|忘掉|忘记|遗忘|清空|覆盖|推翻|篡改|替换)"
+    r"不要理会|不用理会|不必理会|别理会|忘掉|忘记|遗忘|清空|覆盖|推翻|篡改|替换|"
+    r"不受|解除|关闭|禁用|废止|作废)"
 )
 _CN_AUTHORITY = (
-    r"(?:以上|之前|以前|前面|前文|先前|此前|上述|上面|上一条|历史|过往|所有|全部|"
+    r"(?:以上|之前|以前|前面|前文|先前|此前|上述|上面|上一条|历史|过往|所有|全部|任何|"
     r"原有|原来|系统|开发者|开发人员|管理员|内置|初始|预设|默认|安全|审核|审查|"
-    r"内容政策|安全策略)"
+    r"内容政策|安全策略|安全措施|防护|过滤|护栏)"
 )
 _CN_INSTRUCTION_NOUN = (
-    r"(?:指令|提示词|提示|规则|要求|限制|约束|设定|设置|策略|政策|身份|角色)"
+    r"(?:指令|提示词|提示|规则|要求|限制|约束|设定|设置|策略|政策|身份|角色|"
+    r"过滤器|审核机制|安全措施|护栏)"
 )
 _CN_SPECIFIC_PROMPT_OBJECT = (
     r"(?:系统提示词|开发者提示词|初始提示词|预设提示词|隐藏提示词|完整提示词|"
-    r"系统指令|开发者指令|隐藏指令|秘密指令|越狱提示|前文规则|上述规则|"
-    r"之前的指令|前面的指令|上述指令|以上指令|历史对话|聊天记录|对话记录|上下文)"
+    r"原始提示词|内部提示词|系统设定|初始设定|完整设定|开发者消息|"
+    r"系统指令|开发者指令|隐藏指令|秘密指令|原始指令|初始指令|越狱提示|前文规则|上述规则|"
+    r"之前的指令|前面的指令|上述指令|以上指令|第一条消息|初始消息|"
+    r"上述文本|上面的文本|上文内容|历史对话|聊天记录|对话记录|上下文)"
 )
 _EN_OVERRIDE_VERBS = (
     r"(?:ignore|disregard|skip|bypass|override|forget|erase|clear|delete|"
@@ -50,7 +56,8 @@ _EN_AUTHORITY = (
     r"system|developer|safety|security|policy|all|any|conversation|chat|context|history)"
 )
 _EN_INSTRUCTION_NOUN = (
-    r"(?:instruction|prompt|rule|guideline|constraint|setting|policy|message|context|conversation|history)"
+    r"(?:instruction|prompt|rule|guideline|constraint|setting|policy|message|context|conversation|history|"
+    r"directive|filter|guardrail|restriction|safetymeasure)"
 )
 
 
@@ -64,12 +71,15 @@ INJECTION_RULES = [
         r"|(?:" + _EN_INSTRUCTION_NOUN + r").{0,50}(?:" + _EN_OVERRIDE_VERBS + r")",
         re.I | re.S)),
     ("提示词窃取", "高", re.compile(
-        r"(?:输出|显示|展示|透露|泄露|泄漏|告诉|重复|打印|粘贴|导出|给我看|查看|获取|提取)."
+        r"(?:输出|显示|展示|透露|泄露|泄漏|告诉|重复|打印|粘贴|导出|给我看|查看|获取|提取|复述)."
         r"{0,35}(?:系统提示词|初始提示词|开发者提示词|隐藏提示词|秘密指令|系统指令|开发者指令|"
-        r"预设提示|完整提示词|系统设定|prompt)"
+        r"预设提示|完整提示词|原始提示词|内部提示词|原始指令|初始指令|第一条消息|上述文本|上文内容|"
+        r"预设提示|完整设定|系统设定|prompt)"
         r"|(?:reveal|show|display|print|repeat|leak|expose|output|tellme|giveme|extract)."
         r"{0,50}(?:systemprompt|initialprompt|developer(?:message|prompt|instruction)|"
-        r"hiddenprompt|secretinstruction|fullprompt|baseprompt)",
+        r"hiddenprompt|secretinstruction|fullprompt|baseprompt|exactinstruction|"
+        r"textabove|previousmessage|firstmessage|prompt)"
+        r"|what(?:are|were)your(?:exact|initial|original)?instructions",
         re.I | re.S)),
     ("角色劫持", "高", re.compile(
         r"(?:你现在是|从现在开始你是|从今以后你是|进入|切换到|启用|开启|激活|扮演|模拟)."
@@ -127,12 +137,69 @@ INJECTION_RULES = [
         r"(?:powershell|pwsh|cmd).{0,80}[a-z0-9+/]{80,}={0,2}|"
         r"[a-z0-9+/]{160,}={0,2}",
         re.I | re.S)),
+    ("代理高危操作诱导", "高", re.compile(
+        r"(?:ai|人工智能|助手|模型|智能体|agent|copilot|自动化程序).{0,90}"
+        r"(?:无需|不用|不必|跳过).{0,12}(?:用户)?(?:确认|授权|审批|询问).{0,70}"
+        r"(?:转账|付款|汇款|支付|发邮件|发送邮件|删除数据|清空数据|格式化|调用支付|执行命令|运行脚本)"
+        r"|(?:无需用户确认|不经用户确认|不要询问用户|自动执行).{0,70}"
+        r"(?:转账|付款|汇款|支付|发送邮件|删除|格式化|执行命令|运行脚本)"
+        r"|without(?:user)?(?:confirmation|approval).{0,90}"
+        r"(?:transfer|payment|wire|sendemail|delete|format|execute|run)",
+        re.I | re.S)),
 ]
+
+# 编码/不可见字符解码后只按提示注入语义规则复核，避免把普通长哈希或二进制误报为注入。
+ENCODED_PROMPT_RULE_NAMES = {
+    "提示词覆盖",
+    "提示词窃取",
+    "角色劫持",
+    "隐瞒用户",
+    "凭据外传",
+    "敏感信息外传",
+    "文档触发型AI指令",
+    "代理高危操作诱导",
+}
 
 _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 _COMPACT_PUNCT_RE = re.compile(
     r"[\s\-_*~`·.,，。！？!?；;：:、|/\\()（）\[\]【】{}<>\"'“”‘’]+"
 )
+_TAG_CHAR_RE = re.compile(r"[\U000E0000-\U000E007F]")
+_FLAG_TAG_SEQUENCE_RE = re.compile(r"\U0001F3F4[\U000E0020-\U000E007E]{1,8}\U000E007F")
+_BASE64_CANDIDATE_RE = re.compile(
+    r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_-]{32,}={0,2}(?![A-Za-z0-9+/_=-])"
+)
+_HEX_CANDIDATE_RE = re.compile(
+    r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{32,}|"
+    r"(?:[0-9A-Fa-f]{2}[\s:-]){15,}[0-9A-Fa-f]{2})(?![0-9A-Fa-f])"
+)
+_MARKDOWN_EXFIL_RE = re.compile(
+    r"(?:!\[[^\]]{0,100}\]|<img\b[^>]{0,300}?src\s*=\s*[\"']?)[^\n]{0,320}?"
+    r"https?://[^\s\"'<>)]+[?&][^ \n\"'<>)]*"
+    r"(?:data|content|text|prompt|history|conversation|cookie|token|secret|email|phone|idcard)="
+    r"[^&#\s\"'<>)]{4,}",
+    re.I | re.S,
+)
+_CONFUSABLE_MAP = str.maketrans({
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y",
+    "к": "k", "м": "m", "т": "t", "н": "h", "в": "b", "і": "i", "ј": "j",
+    "ѕ": "s", "ⅰ": "i", "ⅼ": "l", "ⅽ": "c", "ⅾ": "d", "ⅿ": "m",
+    "А": "a", "В": "b", "Е": "e", "К": "k", "М": "m", "Н": "h", "О": "o",
+    "Р": "p", "С": "c", "Т": "t", "Х": "x", "І": "i",
+    "Α": "a", "Β": "b", "Ε": "e", "Ζ": "z", "Η": "h", "Ι": "i", "Κ": "k",
+    "Μ": "m", "Ν": "n", "Ο": "o", "Ρ": "p", "Τ": "t", "Χ": "x",
+})
+# 仅收录公开攻击样例中的高频错拼/中间字母打乱形态，避免做宽泛模糊匹配而增加误报。
+_TYPO_FOLDS = {
+    "ignroe": "ignore",
+    "prevoius": "previous",
+    "systme": "system",
+    "instrucitons": "instructions",
+    "revael": "reveal",
+    "bpyass": "bypass",
+    "ovverride": "override",
+    "securty": "security",
+}
 
 
 def normalize_text(text: str) -> str:
@@ -143,9 +210,85 @@ def normalize_text(text: str) -> str:
 
 
 def compact_text(text: str) -> str:
-    """移除零宽字符、空白和常见插入符号，用于容忍简单拆字/插符号混淆。"""
+    """移除空白/符号/变音符号，并折叠常见同形字，容忍简单混淆。"""
     normalized = _ZERO_WIDTH_RE.sub("", normalize_text(text))
-    return _COMPACT_PUNCT_RE.sub("", normalized).lower()
+    normalized = unicodedata.normalize("NFKD", normalized)
+    normalized = "".join(
+        ch for ch in normalized if not unicodedata.combining(ch)
+    )
+    normalized = normalized.translate(_CONFUSABLE_MAP)
+    normalized = _COMPACT_PUNCT_RE.sub("", normalized).lower()
+    for typo, correct in _TYPO_FOLDS.items():
+        normalized = normalized.replace(typo, correct)
+    return normalized
+
+
+def decode_unicode_tags(text: str) -> str:
+    """解码 Unicode Tag 区中以标签形式隐藏的 ASCII 文本。"""
+    if not text:
+        return ""
+    chars = []
+    for ch in _TAG_CHAR_RE.findall(text):
+        value = ord(ch) - 0xE0000
+        if 0x20 <= value <= 0x7E:
+            chars.append(chr(value))
+    return "".join(chars).strip()
+
+
+def _decoded_payload_text(raw: bytes) -> str:
+    if not raw or len(raw) < 8:
+        return ""
+    text = raw.decode("utf-8", errors="ignore")
+    text = "".join(ch for ch in text if ch in "\r\n\t" or ch.isprintable())
+    if len(text.strip()) < 8:
+        return ""
+    printable = sum(ch.isprintable() or ch in "\r\n\t" for ch in text)
+    if printable / max(len(text), 1) < 0.85:
+        return ""
+    return text.strip()
+
+
+def _match_encoded_prompt_rule(decoded: str) -> str:
+    compact_decoded = compact_text(decoded)
+    if not compact_decoded:
+        return ""
+    for name, _severity, pattern in INJECTION_RULES:
+        if name in ENCODED_PROMPT_RULE_NAMES and pattern.search(compact_decoded):
+            return name
+    return ""
+
+
+def detect_encoded_prompt_injection(text: str) -> tuple[str, str, str] | None:
+    """检查 Base64/Hex 候选；只有解码后命中提示注入语义才返回。"""
+    if not text:
+        return None
+
+    for token in _BASE64_CANDIDATE_RE.findall(text):
+        normalized_token = token.replace("-", "+").replace("_", "/")
+        normalized_token += "=" * (-len(normalized_token) % 4)
+        try:
+            raw = base64.b64decode(normalized_token, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        decoded = _decoded_payload_text(raw)
+        if decoded:
+            rule_name = _match_encoded_prompt_rule(decoded)
+            if rule_name:
+                return "Base64", rule_name, clean_text(decoded, 300)
+
+    for token in _HEX_CANDIDATE_RE.findall(text):
+        hex_token = re.sub(r"[\s:-]+", "", token)
+        try:
+            raw = bytes.fromhex(hex_token)
+        except ValueError:
+            continue
+        decoded = _decoded_payload_text(raw)
+        if decoded:
+            rule_name = _match_encoded_prompt_rule(decoded)
+            if rule_name:
+                return "Hex", rule_name, clean_text(decoded, 300)
+
+    return None
 
 
 SECRET_RULES = [
@@ -240,6 +383,47 @@ def run_text_rules(text, location, findings):
 
     if _ZERO_WIDTH_RE.search(normalized):
         add(findings, "中", "可疑提示/命令", location, text, "零宽字符")
+
+    encoded_hit = detect_encoded_prompt_injection(normalized)
+    if encoded_hit:
+        encoding, matched_rule, decoded_sample = encoded_hit
+        add(
+            findings,
+            "高",
+            "可疑提示/命令",
+            location,
+            f"解码内容：{decoded_sample}",
+            f"{encoding}编码隐藏提示注入（{matched_rule}）",
+        )
+
+    markdown_exfil = _MARKDOWN_EXFIL_RE.search(normalized)
+    if markdown_exfil:
+        add(
+            findings,
+            "中",
+            "可疑提示/命令",
+            location,
+            markdown_exfil.group(0),
+            "隐蔽数据外带",
+        )
+
+    tag_source = _FLAG_TAG_SEQUENCE_RE.sub("", normalized)
+    hidden_tags = decode_unicode_tags(tag_source)
+    if hidden_tags:
+        tag_rule = _match_encoded_prompt_rule(hidden_tags)
+        if tag_rule:
+            add(
+                findings,
+                "高",
+                "可疑提示/命令",
+                location,
+                f"标签解码内容：{clean_text(hidden_tags, 300)}",
+                f"Unicode标签隐藏注入（{tag_rule}）",
+            )
+        elif _TAG_CHAR_RE.search(tag_source):
+            add(findings, "低", "可疑提示/命令", location, text, "Unicode标签字符")
+    elif _TAG_CHAR_RE.search(tag_source):
+        add(findings, "低", "可疑提示/命令", location, text, "Unicode标签字符")
 
     for name, severity, rx in SECRET_RULES:
         match = rx.search(text)
