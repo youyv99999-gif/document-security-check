@@ -1,5 +1,5 @@
 # 生成文档安全扫描工具的多尺寸 Windows 图标。
-# 使用 Windows 自带 GDI+，无需第三方依赖。
+# 极简线性风格：透明底、文档轮廓和对勾；使用 Windows 自带 GDI+。
 param(
     [string]$OutputPath = (Join-Path $PSScriptRoot "app.ico")
 )
@@ -7,17 +7,31 @@ param(
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 
-function New-RoundedRectanglePath {
-    param([float]$X, [float]$Y, [float]$Width, [float]$Height, [float]$Radius)
+function New-DocumentOutlinePath {
+    param(
+        [float]$Left,
+        [float]$Top,
+        [float]$Right,
+        [float]$Bottom,
+        [float]$Radius,
+        [float]$FoldX,
+        [float]$FoldY
+    )
 
     $path = New-Object System.Drawing.Drawing2D.GraphicsPath
     $diameter = $Radius * 2
 
-    $path.AddArc($X, $Y, $diameter, $diameter, 180, 90)
-    $path.AddArc($X + $Width - $diameter, $Y, $diameter, $diameter, 270, 90)
-    $path.AddArc($X + $Width - $diameter, $Y + $Height - $diameter, $diameter, $diameter, 0, 90)
-    $path.AddArc($X, $Y + $Height - $diameter, $diameter, $diameter, 90, 90)
+    # 从左上角圆角结束处开始，右上角改为折角斜线。
+    $path.AddLine($Left + $Radius, $Top, $FoldX, $Top)
+    $path.AddLine($FoldX, $Top, $Right, $FoldY)
+    $path.AddLine($Right, $FoldY, $Right, $Bottom - $Radius)
+    $path.AddArc($Right - $diameter, $Bottom - $diameter, $diameter, $diameter, 0, 90)
+    $path.AddLine($Right - $Radius, $Bottom, $Left + $Radius, $Bottom)
+    $path.AddArc($Left, $Bottom - $diameter, $diameter, $diameter, 90, 90)
+    $path.AddLine($Left, $Bottom - $Radius, $Left, $Top + $Radius)
+    $path.AddArc($Left, $Top, $diameter, $diameter, 180, 90)
     $path.CloseFigure()
+
     return $path
 }
 
@@ -32,61 +46,38 @@ function New-IconPngBytes {
     $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $graphics.ScaleTransform($Size / 256.0, $Size / 256.0)
 
-    $accent = [System.Drawing.ColorTranslator]::FromHtml("#2563EB")
-    $foldColor = [System.Drawing.ColorTranslator]::FromHtml("#D8E4F8")
-    $accentBrush = New-Object System.Drawing.SolidBrush($accent)
-    $whiteBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-    $foldBrush = New-Object System.Drawing.SolidBrush($foldColor)
+    $lineColor = [System.Drawing.ColorTranslator]::FromHtml("#2563EB")
+    # 小尺寸略加粗，避免 16/20px 下线条发虚；大尺寸使用细线。
+    $penWidth = if ($Size -le 24) { 16.0 } else { 13.0 }
+    $pen = New-Object System.Drawing.Pen($lineColor, $penWidth)
+    $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
 
-    # 蓝色圆角底。
-    $backgroundPath = New-RoundedRectanglePath -X 8 -Y 8 -Width 240 -Height 240 -Radius 52
-    $graphics.FillPath($accentBrush, $backgroundPath)
+    # 文档外轮廓（带折角）。
+    $documentPath = New-DocumentOutlinePath `
+        -Left 70 -Top 40 -Right 186 -Bottom 218 `
+        -Radius 14 -FoldX 150 -FoldY 76
+    $graphics.DrawPath($pen, $documentPath)
 
-    # 白色文档主体和折角。
-    $documentPath = New-RoundedRectanglePath -X 62 -Y 42 -Width 120 -Height 168 -Radius 14
-    $graphics.FillPath($whiteBrush, $documentPath)
-    $foldPoints = [System.Drawing.PointF[]]@(
-        (New-Object System.Drawing.PointF(154, 42)),
-        (New-Object System.Drawing.PointF(182, 70)),
-        (New-Object System.Drawing.PointF(154, 70))
-    )
-    $graphics.FillPolygon($foldBrush, $foldPoints)
+    # 折页内部折线。
+    $graphics.DrawLine($pen, 150, 40, 150, 76)
+    $graphics.DrawLine($pen, 150, 76, 186, 76)
 
-    # 文档上的完成对勾。
-    $checkPen = New-Object System.Drawing.Pen($accent, 17)
-    $checkPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $checkPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $checkPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
+    # 文档中的对勾。
     $checkPoints = [System.Drawing.PointF[]]@(
-        (New-Object System.Drawing.PointF(91, 128)),
-        (New-Object System.Drawing.PointF(112, 149)),
-        (New-Object System.Drawing.PointF(153, 106))
+        (New-Object System.Drawing.PointF(94, 134)),
+        (New-Object System.Drawing.PointF(114, 154)),
+        (New-Object System.Drawing.PointF(161, 106))
     )
-    $graphics.DrawLines($checkPen, $checkPoints)
-
-    # 较大尺寸再显示扫描放大镜徽标；16/24 像素下保留文档和对勾更清晰。
-    if ($Size -ge 40) {
-        $graphics.FillEllipse($whiteBrush, 140, 140, 72, 72)
-        $graphics.FillEllipse($accentBrush, 147, 147, 58, 58)
-
-        $lensPen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 7)
-        $lensPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-        $lensPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-        $graphics.DrawEllipse($lensPen, 163, 163, 26, 26)
-        $graphics.DrawLine($lensPen, 184, 184, 195, 195)
-        $lensPen.Dispose()
-    }
+    $graphics.DrawLines($pen, $checkPoints)
 
     $stream = New-Object System.IO.MemoryStream
     $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
     $bytes = $stream.ToArray()
 
-    $checkPen.Dispose()
-    $foldBrush.Dispose()
-    $whiteBrush.Dispose()
-    $accentBrush.Dispose()
+    $pen.Dispose()
     $documentPath.Dispose()
-    $backgroundPath.Dispose()
     $graphics.Dispose()
     $bitmap.Dispose()
     $stream.Dispose()
