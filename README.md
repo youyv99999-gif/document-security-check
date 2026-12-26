@@ -8,7 +8,7 @@
 
 普通 Windows 用户不需要安装 Python：
 
-1. 打开 [Releases 下载页](https://github.com/youyv99999-gif/document-security-check/releases/latest)，下载最新的 `文档安全扫描工具_vX.Y.Z_便携版.zip`。
+1. 打开 [Releases 下载页](https://github.com/youyv99999-gif/document-security-check/releases/latest)，在页面底部的 **Assets** 中下载最新 ZIP 便携版；v0.6.1 的附件名为 `DocumentSecurityCheck_v0.6.1_portable.zip`。
 2. 右键 ZIP 文件选择“全部解压”，**不要直接在压缩包窗口里运行 EXE**。
 3. 进入解压后的 `DocumentSecurityCheck` 文件夹。
 4. 双击 `DocumentSecurityCheck.exe` 启动。
