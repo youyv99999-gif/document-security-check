@@ -9,6 +9,7 @@ venv/
 # PyInstaller
 build/
 dist/
+*.spec
 
 # 本地扫描报告：可能包含文件路径、作者和文档片段
 reports/*
