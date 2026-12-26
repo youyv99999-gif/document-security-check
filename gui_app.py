@@ -130,6 +130,9 @@ def enable_dpi_awareness():
         import ctypes
 
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "DocumentSecurityCheck.Desktop"
+        )
     except Exception:
         try:
             import ctypes
@@ -158,6 +161,7 @@ class DocumentScannerApp(BASE_WINDOW):
         self.worker: threading.Thread | None = None
         self.ui_queue: queue.Queue = queue.Queue()
         self.page_var = tk.BooleanVar(value=True)
+        self._win_icon_handles: list[int] = []
 
         self._build_ui()
         self._apply_theme()
@@ -167,6 +171,7 @@ class DocumentScannerApp(BASE_WINDOW):
             self.page_check.configure(state=tk.DISABLED, text="未检测到 Word，页码不可用")
         self._enable_drag_drop()
         self.after(120, self._drain_queue)
+        self.after(150, self._set_window_icon)
         self.after(2000, self._poll_system_icon_theme)
 
         if initial_paths:
@@ -396,11 +401,110 @@ class DocumentScannerApp(BASE_WINDOW):
     def _set_window_icon(self):
         try:
             icon_path = resource_path(taskbar_icon_filename(self.taskbar_dark))
-            if icon_path.exists():
+            if not icon_path.exists():
+                return
+
+            # Tk 的 iconbitmap 作为跨平台兜底；Windows 下再按系统 DPI
+            # 显式加载对应尺寸并发送 WM_SETICON，避免标题栏/任务栏缩放发虚。
+            try:
                 self.iconbitmap(str(icon_path))
                 self.iconbitmap(default=str(icon_path))
+            except Exception:
+                pass
+
+            if sys.platform == "win32":
+                self._set_windows_icons(icon_path)
         except Exception:
             pass
+
+    def _set_windows_icons(self, icon_path: Path):
+        import ctypes
+        from ctypes import wintypes
+
+        self.update_idletasks()
+        hwnd = wintypes.HWND(self.winfo_id())
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+        user32.LoadImageW.restype = wintypes.HICON
+        user32.LoadImageW.argtypes = [
+            wintypes.HINSTANCE,
+            wintypes.LPCWSTR,
+            wintypes.UINT,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.SendMessageW.restype = ctypes.c_ssize_t
+        user32.SendMessageW.argtypes = [
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.WPARAM,
+            wintypes.LPARAM,
+        ]
+        user32.DestroyIcon.argtypes = [wintypes.HICON]
+
+        dpi = 96
+        try:
+            dpi = int(user32.GetDpiForWindow(hwnd)) or 96
+        except Exception:
+            pass
+
+        def system_metric(index: int, fallback: int) -> int:
+            try:
+                value = int(user32.GetSystemMetricsForDpi(index, dpi))
+                if value > 0:
+                    return value
+            except Exception:
+                pass
+            try:
+                value = int(user32.GetSystemMetrics(index))
+                if value > 0:
+                    return value
+            except Exception:
+                pass
+            return fallback
+
+        # SM_CXSMICON=49，SM_CXICON=11。
+        small_size = system_metric(49, 16)
+        large_size = system_metric(11, 32)
+
+        image_icon = 1
+        load_from_file = 0x00000010
+        wm_seticon = 0x0080
+        icon_small = 0
+        icon_big = 1
+
+        loaded_handles: list[int] = []
+        try:
+            for size, icon_type in (
+                (small_size, icon_small),
+                (large_size, icon_big),
+            ):
+                handle = user32.LoadImageW(
+                    None,
+                    str(icon_path),
+                    image_icon,
+                    size,
+                    size,
+                    load_from_file,
+                )
+                if handle:
+                    user32.SendMessageW(
+                        hwnd,
+                        wm_seticon,
+                        icon_type,
+                        handle,
+                    )
+                    loaded_handles.append(int(handle))
+        finally:
+            # 替换成功后再释放上一轮由 LoadImage 加载的图标句柄。
+            old_handles = getattr(self, "_win_icon_handles", [])
+            self._win_icon_handles = loaded_handles
+            for handle in old_handles:
+                try:
+                    user32.DestroyIcon(wintypes.HICON(handle))
+                except Exception:
+                    pass
 
     def _poll_system_icon_theme(self):
         try:

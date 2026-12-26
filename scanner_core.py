@@ -19,7 +19,7 @@ from xml.etree import ElementTree as ET
 
 APP_NAME = "DocumentSecurityCheck"
 APP_DISPLAY_NAME = "文档安全扫描工具"
-VERSION = "0.5.3"
+VERSION = "0.5.4"
 
 SEVERITY_ORDER = {"高": 0, "中": 1, "低": 2, "信息": 3}
 SUPPORTED_EXTS = {".docx", ".xlsx", ".pptx", ".pdf", ".doc", ".xls", ".ppt"}

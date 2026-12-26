@@ -1,5 +1,6 @@
 # 生成文档安全扫描工具的多尺寸 Windows 图标。
 # 极简线性风格：透明底、文档轮廓和对勾；使用 Windows 自带 GDI+。
+# 所有帧使用 32bpp BMP/DIB，避免部分 Tk/Win32 图标路径对 PNG 压缩帧缩放发虚。
 param(
     [string]$OutputPath = (Join-Path $PSScriptRoot "app.ico"),
     [string]$LineColor = "#111827"
@@ -36,10 +37,10 @@ function New-DocumentOutlinePath {
     return $path
 }
 
-function New-IconPngBytes {
+function New-IconDibBytes {
     param([int]$Size)
 
-    $bitmap = New-Object System.Drawing.Bitmap($Size, $Size)
+    $bitmap = New-Object System.Drawing.Bitmap($Size, $Size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $bitmap.SetResolution(96, 96)
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -73,24 +74,81 @@ function New-IconPngBytes {
     )
     $graphics.DrawLines($pen, $checkPoints)
 
-    $stream = New-Object System.IO.MemoryStream
-    $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
-    $bytes = $stream.ToArray()
-
+    $graphics.Flush()
+    $graphics.Dispose()
     $pen.Dispose()
     $documentPath.Dispose()
-    $graphics.Dispose()
+
+    # 读取 GDI+ 位图像素（LockBits 得到自上而下的 BGRA）。
+    $rect = New-Object System.Drawing.Rectangle(0, 0, $Size, $Size)
+    $data = $bitmap.LockBits(
+        $rect,
+        [System.Drawing.Imaging.ImageLockMode]::ReadOnly,
+        [System.Drawing.Imaging.PixelFormat]::Format32bppArgb
+    )
+    $stride = [Math]::Abs($data.Stride)
+    $rawByteCount = $stride * $Size
+    $raw = New-Object byte[] $rawByteCount
+    [System.Runtime.InteropServices.Marshal]::Copy($data.Scan0, $raw, 0, $rawByteCount)
+    $bitmap.UnlockBits($data)
     $bitmap.Dispose()
+
+    $rowBytes = $Size * 4
+    $pixelBytes = New-Object byte[] ($rowBytes * $Size)
+
+    # ICO 颜色位为自下而上的 DIB，需要翻转行顺序。
+    for ($y = 0; $y -lt $Size; $y++) {
+        [Array]::Copy(
+            $raw,
+            $y * $stride,
+            $pixelBytes,
+            ($Size - 1 - $y) * $rowBytes,
+            $rowBytes
+        )
+    }
+
+    # 1bpp AND 掩码，每行按 4 字节对齐；透明像素对应位为 1。
+    $maskRowBytes = [int]([Math]::Ceiling($Size / 32.0) * 4)
+    $maskBytes = New-Object byte[] ($maskRowBytes * $Size)
+    for ($topY = 0; $topY -lt $Size; $topY++) {
+        $dibY = $Size - 1 - $topY
+        for ($x = 0; $x -lt $Size; $x++) {
+            $alphaIndex = $topY * $stride + $x * 4 + 3
+            if ($raw[$alphaIndex] -eq 0) {
+                $maskByteIndex = [int][Math]::Floor($x / 8.0)
+                $maskIndex = $dibY * $maskRowBytes + $maskByteIndex
+                $maskBytes[$maskIndex] = [byte](
+                    $maskBytes[$maskIndex] -bor (0x80 -shr ($x % 8))
+                )
+            }
+        }
+    }
+
+    # BITMAPINFOHEADER；ICO 中 biHeight 是 XOR + AND 两层的总高度。
+    $header = New-Object byte[] 40
+    [BitConverter]::GetBytes([UInt32]40).CopyTo($header, 0)
+    [BitConverter]::GetBytes([Int32]$Size).CopyTo($header, 4)
+    [BitConverter]::GetBytes([Int32]($Size * 2)).CopyTo($header, 8)
+    [BitConverter]::GetBytes([UInt16]1).CopyTo($header, 12)
+    [BitConverter]::GetBytes([UInt16]32).CopyTo($header, 14)
+    [BitConverter]::GetBytes([UInt32]0).CopyTo($header, 16)
+    [BitConverter]::GetBytes([UInt32]$pixelBytes.Length).CopyTo($header, 20)
+
+    $stream = New-Object System.IO.MemoryStream
+    $stream.Write($header, 0, $header.Length)
+    $stream.Write($pixelBytes, 0, $pixelBytes.Length)
+    $stream.Write($maskBytes, 0, $maskBytes.Length)
+    $result = $stream.ToArray()
     $stream.Dispose()
 
     # 逗号阻止 PowerShell 将 byte[] 展开为单个字节。
-    return ,$bytes
+    return ,$result
 }
 
 $sizes = @(16, 20, 24, 32, 40, 48, 64, 128, 256)
 $images = @()
 foreach ($size in $sizes) {
-    $images += [PSCustomObject]@{ Size = $size; Bytes = (New-IconPngBytes -Size $size) }
+    $images += [PSCustomObject]@{ Size = $size; Bytes = (New-IconDibBytes -Size $size) }
 }
 
 $output = [System.IO.File]::Create($OutputPath)
